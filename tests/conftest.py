@@ -34,3 +34,13 @@ _setup_macos_library_path()
 def anyio_backend():
     """Use asyncio for async tests."""
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def reset_auth_state():
+    """Each test starts with the default ingress trust rules and no API key."""
+    from labelable.api import auth
+
+    auth.configure(None)
+    yield
+    auth.configure(None)

@@ -7,7 +7,7 @@ from importlib.metadata import version
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastui import AnyComponent, FastUI
 from fastui import components as c
 from fastui.components.display import DisplayLookup
@@ -15,6 +15,7 @@ from fastui.events import GoToEvent, PageEvent
 from pydantic import BaseModel, Field
 from starlette.responses import HTMLResponse
 
+from labelable.api import auth
 from labelable.models.job import MAX_QUANTITY as MAX_UI_QUANTITY
 from labelable.models.template import EngineType, FieldType
 from labelable.printers import dpi_mismatch_warning
@@ -833,8 +834,18 @@ async def printers_page() -> list[AnyComponent]:
     )
 
 
-@router.get("/api/reload-templates", response_model=FastUI, response_model_exclude_none=True)
-@router.post("/api/reload-templates", response_model=FastUI, response_model_exclude_none=True)
+@router.get(
+    "/api/reload-templates",
+    response_model=FastUI,
+    response_model_exclude_none=True,
+    dependencies=[Depends(auth.require_api_key)],
+)
+@router.post(
+    "/api/reload-templates",
+    response_model=FastUI,
+    response_model_exclude_none=True,
+    dependencies=[Depends(auth.require_api_key)],
+)
 async def reload_templates() -> list[AnyComponent]:
     """Reload templates from disk and refresh printer status."""
     import logging
@@ -1084,6 +1095,7 @@ def _resolve_user(request: Request) -> str:
     "/api/print/{template_name}/submit",
     response_model=FastUI,
     response_model_exclude_none=True,
+    dependencies=[Depends(auth.require_api_key)],
 )
 async def submit_print(
     request: Request,
@@ -1270,6 +1282,7 @@ async def job_page(job_id: str) -> list[AnyComponent]:
     "/api/print/{template_name}/preview",
     response_model=FastUI,
     response_model_exclude_none=True,
+    dependencies=[Depends(auth.require_api_key)],
 )
 async def preview_label(
     request: Request,

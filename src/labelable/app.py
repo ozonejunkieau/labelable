@@ -11,6 +11,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from labelable import __version__
+from labelable.api import auth
 from labelable.api import routes as api_routes
 from labelable.api import ui as ui_routes
 from labelable.config import AppConfig, load_config_async, load_templates, settings
@@ -24,10 +25,11 @@ class IngressPathMiddleware:
     """Middleware to handle Home Assistant Ingress path prefix.
 
     Sets the ASGI root_path from X-Ingress-Path header so FastAPI
-    and FastUI properly handle the ingress proxy prefix.
+    and FastUI properly handle the ingress proxy prefix. The header is only
+    trusted from a configured ingress proxy on the ingress port.
 
     When require_ingress=True (dual HTTP+HTTPS mode), HTTP requests
-    without X-Ingress-Path are rejected with 403. This prevents direct
+    that did not come through the ingress proxy are rejected with 403. This prevents direct
     access to the HTTP port — only HA Ingress should use it.
     """
 
@@ -37,8 +39,9 @@ class IngressPathMiddleware:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
-            headers = dict(scope.get("headers", []))
-            ingress_path = headers.get(b"x-ingress-path", b"").decode()
+            # Only honoured from the HA ingress proxy on the ingress port;
+            # a spoofed header is ignored (see api/auth.py)
+            ingress_path = auth.ingress_path(scope)
             if ingress_path:
                 scope = scope.copy()
                 scope["root_path"] = ingress_path.rstrip("/")
@@ -143,6 +146,9 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error(f"Failed to initialize printer {printer_config.name}: {e}")
 
+    # Ingress trust and API key, shared by REST, the UI action routes and MCP
+    auth.configure(_config.api_key, _config.ingress_trusted_proxies, settings.port)
+
     # Set state for routes
     api_routes.set_app_state(
         _printers,
@@ -188,8 +194,14 @@ async def lifespan(app: FastAPI):
             )
             logger.info("Cloudflare Queue consumer task started")
 
-        # Mount MCP server if enabled
-        if _config.mcp_enabled:
+        # Mount MCP server if enabled. MCP prints and can write templates, so
+        # it is never mounted without an API key to protect it.
+        if _config.mcp_enabled and not _config.api_key:
+            logger.error(
+                "MCP is enabled (mcp_enabled: true) but no api_key is configured: "
+                "NOT mounting /mcp. Set api_key to enable it."
+            )
+        elif _config.mcp_enabled:
             try:
                 from mcp.server.streamable_http_manager import (
                     StreamableHTTPASGIApp,
@@ -224,9 +236,9 @@ async def lifespan(app: FastAPI):
 
                 # Add route before the catch-all SPA route; leave methods unset
                 # so Starlette treats the endpoint as ASGI (accepts all methods)
-                mcp_asgi_app = StreamableHTTPASGIApp(session_manager)
+                mcp_asgi_app = auth.McpAuthMiddleware(StreamableHTTPASGIApp(session_manager), str(_config.api_key))
                 app.router.routes.insert(0, Route("/mcp", endpoint=mcp_asgi_app))
-                logger.info("MCP server mounted at /mcp")
+                logger.info("MCP server mounted at /mcp (API key required)")
             except ImportError:
                 logger.warning("MCP enabled but 'mcp' package not installed. Install with: uv sync --group mcp")
 

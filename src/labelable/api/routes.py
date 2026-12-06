@@ -1,7 +1,6 @@
 """REST API routes for Labelable."""
 
 import logging
-import secrets
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -9,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from labelable.api import auth
 from labelable.api.template_crud import TemplateCRUDError, create_template_on_disk, update_template_on_disk
 from labelable.models.job import MAX_QUANTITY, JobStatus, PrintJob, resolve_quantity
 from labelable.models.printer import BridgeConnection, HealthcheckConfig, PrinterConfig, PrinterType
@@ -62,35 +62,11 @@ async def verify_api_key(request: Request) -> None:
     - Authorization: Bearer <key> header
     - api_key query parameter
 
-    If no API key is configured, all requests are allowed.
-    Requests from Home Assistant (with X-Ingress-Path header) bypass auth.
+    If no API key is configured, all requests are allowed. Requests that
+    genuinely came through Home Assistant Ingress (see ``api.auth``) bypass
+    the key; a bare ``X-Ingress-Path`` header from anyone else does not.
     """
-    configured_key = _app_state.get("api_key")
-
-    # No API key configured = open access
-    if not configured_key:
-        return
-
-    # Requests via HA Ingress are already authenticated by HA
-    if request.headers.get("X-Ingress-Path"):
-        return
-
-    # Check various auth methods
-    provided_key = None
-
-    # X-API-Key header
-    if "X-API-Key" in request.headers:
-        provided_key = request.headers["X-API-Key"]
-    # Authorization: Bearer header
-    elif "Authorization" in request.headers:
-        auth = request.headers["Authorization"]
-        if auth.startswith("Bearer "):
-            provided_key = auth[7:]
-    # Query parameter (less secure, but convenient for testing)
-    elif "api_key" in request.query_params:
-        provided_key = request.query_params["api_key"]
-
-    if not provided_key or not secrets.compare_digest(provided_key, configured_key):
+    if not auth.is_authorized(request, _app_state.get("api_key")):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing API key",

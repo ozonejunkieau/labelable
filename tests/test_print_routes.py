@@ -214,10 +214,16 @@ class TestApiKeyAuth:
         response = client.get("/api/v1/printers", headers={"Authorization": "Bearer wrongkey"})
         assert response.status_code == 401
 
-    def test_ingress_path_bypasses_auth(self, client, queue, jinja_engine):
+    def test_genuine_ingress_bypasses_auth(self, app, queue, jinja_engine):
+        self._setup_state_with_key(queue, jinja_engine, api_key="secret123")
+        ingress = TestClient(app, base_url="http://testserver:7979", client=("172.30.32.2", 50000))
+        response = ingress.get("/api/v1/printers", headers={"X-Ingress-Path": "/hassio_ingress/abc123"})
+        assert response.status_code == 200
+
+    def test_spoofed_ingress_header_does_not_bypass_auth(self, client, queue, jinja_engine):
         self._setup_state_with_key(queue, jinja_engine, api_key="secret123")
         response = client.get("/api/v1/printers", headers={"X-Ingress-Path": "/hassio_ingress/abc123"})
-        assert response.status_code == 200
+        assert response.status_code == 401
 
 
 class TestPrintQuantity:

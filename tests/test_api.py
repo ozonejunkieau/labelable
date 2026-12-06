@@ -269,7 +269,8 @@ class TestIngressURLHandling:
     def client(self) -> TestClient:
         """Create a test client."""
         app = create_app()
-        return TestClient(app)
+        # A genuine ingress request: from the HA ingress proxy, to the ingress port
+        return TestClient(app, base_url="http://testserver:7979", client=("172.30.32.2", 50000))
 
     def test_spa_handler_without_ingress(self, client: TestClient):
         """Test SPA handler returns correct meta tags when accessed directly."""

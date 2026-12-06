@@ -1,5 +1,6 @@
 """Configuration management for Labelable."""
 
+import ipaddress
 import logging
 import os
 from pathlib import Path
@@ -49,6 +50,16 @@ class AppConfig(BaseModel):
     fonts_dir: Path = Path("./fonts")
     printers: list[PrinterConfig] = Field(default_factory=list)
 
+    @field_validator("ingress_trusted_proxies")
+    @classmethod
+    def _valid_proxies(cls, proxies: list[str]) -> list[str]:
+        for entry in proxies:
+            try:
+                ipaddress.ip_network(entry.strip(), strict=False)
+            except ValueError as e:
+                raise ValueError(f"ingress_trusted_proxies: {entry!r} is not an IP address or CIDR range") from e
+        return proxies
+
     @field_validator("printers")
     @classmethod
     def _unique_printer_names(cls, printers: list[PrinterConfig]) -> list[PrinterConfig]:
@@ -68,8 +79,13 @@ class AppConfig(BaseModel):
     api_key: str | None = None
     # Enable automatic Google Fonts downloading
     download_google_fonts: bool = False
-    # Enable MCP server (mounted at /mcp)
+    # Enable MCP server (mounted at /mcp). Requires api_key: without one MCP is not mounted.
     mcp_enabled: bool = False
+    # Register the create_template / update_template MCP tools (off: MCP can only read and print)
+    mcp_allow_template_writes: bool = False
+    # Peers (IPs or CIDR ranges) trusted to send X-Ingress-Path, i.e. the Home Assistant
+    # ingress proxy. The header is ignored from anyone else, or off the ingress port.
+    ingress_trusted_proxies: list[str] = Field(default_factory=lambda: ["172.30.32.2"])
     # Cloudflare Queue consumer (receive-only)
     cloudflare_queue: CloudflareQueueConfig = Field(default_factory=CloudflareQueueConfig)
 
