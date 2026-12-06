@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0
+
+- **Breaking: MCP now needs `api_key`.** `/mcp` requires the same key as the REST API (`Authorization: Bearer <key>` or `X-API-Key`) and answers 401 without it. With `mcp_enabled: true` and no `api_key`, MCP is not started and an error is logged. Update any MCP client to send the key
+- **Breaking: template writes over MCP are off by default.** `create_template` and `update_template` are only available when you set `mcp_allow_template_writes: true`
+- Security: the `X-Ingress-Path` header is now only trusted from the Home Assistant ingress proxy (`ingress_trusted_proxies`, default `172.30.32.2`) on the ingress port. Before, any client could send it to skip the API key. Sidebar access through Ingress is unchanged; direct requests carrying the header now need the key
+- Security: when `api_key` is set, the web UI's print, preview and reload-templates actions need it too (the sidebar is unaffected)
+- MCP: new `preview_label` tool (a PNG for image templates, the rendered commands for text templates) and `get_job_status`. `print_label` now says when the printer is offline and the label is only queued. Tool failures are reported as MCP errors
+- Updated all dependencies to their latest versions, including Pillow 13, pytest 9 and mcp 2.3
+
 ## 0.7.0
 
 - Support for the new labelable-usb board firmware: one ESP32-P4 board drives up to one P-Touch, three Zebra ZPL and three Zebra EPL2 printers through a USB hub. Use connection type `usb_bridge` and set `printer:` to the id the board lists at `GET /status` (e.g. `zpl-31J10330054`). It replaces the single-printer ptouch-bridge and zebra-bridge firmwares
