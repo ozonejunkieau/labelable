@@ -156,7 +156,7 @@ def _strip_to_rows(image: Image.Image, pin_offset: int) -> list[bytes]:
         1 = black.
     """
     img_w, img_h = image.size
-    pixels: list[int] = list(image.getdata())  # type: ignore[arg-type]
+    pixels: list[int] = list(image.get_flattened_data())  # type: ignore[arg-type]
     rows: list[bytes] = []
 
     for col in range(img_w):

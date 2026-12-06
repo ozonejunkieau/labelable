@@ -43,7 +43,7 @@ def image_to_epl2(image: Image.Image) -> bytes:
     bytes_per_row = (width + 7) // 8
 
     # Get pixel data
-    pixels: list[int] = list(image.getdata())  # type: ignore[arg-type]
+    pixels: list[int] = list(image.get_flattened_data())  # type: ignore[arg-type]
 
     # Build binary data
     binary_data = bytearray()

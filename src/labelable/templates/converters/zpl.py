@@ -42,7 +42,7 @@ def image_to_zpl(
     total_bytes = bytes_per_row * height
 
     # Get pixel data
-    pixels: list[int] = list(image.getdata())  # type: ignore[arg-type]
+    pixels: list[int] = list(image.get_flattened_data())  # type: ignore[arg-type]
 
     # Build hex data
     hex_data = []

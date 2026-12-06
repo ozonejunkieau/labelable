@@ -82,7 +82,7 @@ class TestTextElementRenderer:
         renderer.render(draw, image, element, {"title": "Hello"}, template)
 
         # Check that something was drawn (image should have black pixels)
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels  # Should have black pixels
 
     def test_render_static_text(self, font_manager, template, image_and_draw):
@@ -98,7 +98,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_render_empty_text_does_nothing(self, font_manager, template, image_and_draw):
@@ -115,7 +115,7 @@ class TestTextElementRenderer:
         renderer.render(draw, image, element, {"title": ""}, template)
 
         # Image should be all white (no black pixels)
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert all(p == 1 for p in pixels)
 
     def test_word_wrap_splits_text(self, font_manager, template, image_and_draw):
@@ -132,7 +132,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "This is a very long text that should wrap"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_horizontal_alignment_center(self, font_manager, template, image_and_draw):
@@ -149,7 +149,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "Center"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_horizontal_alignment_right(self, font_manager, template, image_and_draw):
@@ -166,7 +166,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "Right"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_vertical_alignment_middle(self, font_manager, template, image_and_draw):
@@ -183,7 +183,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "Middle"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_vertical_alignment_bottom(self, font_manager, template, image_and_draw):
@@ -200,7 +200,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "Bottom"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_auto_scale_reduces_font_size(self, font_manager, template, image_and_draw):
@@ -218,7 +218,7 @@ class TestTextElementRenderer:
         # Should not raise - auto-scale will reduce font size to fit
         renderer.render(draw, image, element, {"title": "Long text here"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_circle_aware_wrapping(self, font_manager, circular_template, image_and_draw):
@@ -237,7 +237,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "Circle aware text"}, circular_template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_line_spacing_default(self, font_manager, template, image_and_draw):
@@ -263,7 +263,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "Line one and line two"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels  # Text was rendered
 
     def test_line_spacing_increases_gap(self, font_manager, template):
@@ -298,8 +298,8 @@ class TestTextElementRenderer:
         renderer.render(draw2, img2, element2, {"title": text}, template)
 
         # Both should render text
-        pixels1 = list(img1.getdata())
-        pixels2 = list(img2.getdata())
+        pixels1 = list(img1.get_flattened_data())
+        pixels2 = list(img2.get_flattened_data())
         assert 0 in pixels1
         assert 0 in pixels2
 
@@ -336,7 +336,7 @@ class TestTextElementRenderer:
 
         renderer.render(draw, image, element, {"title": "Auto scale with spacing"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
 
@@ -363,7 +363,7 @@ class TestQRCodeElementRenderer:
 
         renderer.render(draw, image, element, {"code": "https://example.com"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_render_qrcode_error_levels(self, font_manager, template):
@@ -387,7 +387,7 @@ class TestQRCodeElementRenderer:
 
             renderer.render(draw, image, element, {"code": "test"}, template)
 
-            pixels = list(image.getdata())
+            pixels = list(image.get_flattened_data())
             assert 0 in pixels
 
     def test_empty_data_does_nothing(self, font_manager, template):
@@ -410,7 +410,7 @@ class TestQRCodeElementRenderer:
         renderer.render(draw, image, element, {"code": ""}, template)
 
         # Image should be all white
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert all(p == 1 for p in pixels)
 
 
@@ -436,7 +436,7 @@ class TestDataMatrixElementRenderer:
 
         renderer.render(draw, image, element, {"code": "DM123456"}, template)
 
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert 0 in pixels
 
     def test_empty_data_does_nothing(self, font_manager, template):
@@ -459,7 +459,7 @@ class TestDataMatrixElementRenderer:
         renderer.render(draw, image, element, {"code": ""}, template)
 
         # Image should be all white
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert all(p == 1 for p in pixels)
 
 
@@ -493,7 +493,7 @@ class TestCode128ElementRenderer:
         renderer.render(draw, image, element, {"code": "TEST123"}, template)
 
         # Find the bounding box of rendered content
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         width, height = image.size
 
         # Find rows with black pixels
@@ -544,7 +544,7 @@ class TestCode128ElementRenderer:
         expected_module_px = int(module_width_mm * dpi / 25.4)
 
         # Scan a row in the middle to find bar widths
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         width, height = image.size
 
         # Find a row with content
@@ -601,7 +601,7 @@ class TestCode128ElementRenderer:
         renderer.render(draw, image, element, {"code": ""}, template)
 
         # Image should be all white
-        pixels = list(image.getdata())
+        pixels = list(image.get_flattened_data())
         assert all(p == 1 for p in pixels)
 
     def test_render_code128_with_prefix_suffix(self, font_manager, template):
@@ -639,8 +639,8 @@ class TestCode128ElementRenderer:
         renderer.render(draw2, image2, element2, {"code": "TEST"}, template)
 
         # The two images should be different (different barcode content)
-        pixels1 = list(image1.getdata())
-        pixels2 = list(image2.getdata())
+        pixels1 = list(image1.get_flattened_data())
+        pixels2 = list(image2.get_flattened_data())
 
         # Count black pixels - they should differ due to different content length
         black1 = sum(1 for p in pixels1 if p == 0)
