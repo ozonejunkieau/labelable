@@ -1,7 +1,6 @@
 """FastUI web interface for Labelable."""
 
 import base64
-import logging
 from datetime import datetime
 from importlib.metadata import version
 from typing import Any
@@ -18,7 +17,7 @@ from starlette.responses import HTMLResponse
 from labelable.api import auth
 from labelable.models.job import MAX_QUANTITY as MAX_UI_QUANTITY
 from labelable.models.template import EngineType, FieldType
-from labelable.printers import dpi_mismatch_warning
+from labelable.printing import render_label
 
 router = APIRouter()
 
@@ -1149,17 +1148,7 @@ async def submit_print(
 
     # Render template using the appropriate engine
     try:
-        if template.engine == EngineType.IMAGE:
-            image_engine = _app_state.get("image_engine")
-            if not image_engine:
-                raise RuntimeError("Image engine not initialized")
-            # Determine output format from printer type
-            output_format = printer_obj.output_format  # "zpl", "epl2", "ptouch", "ptouch_raw"
-            rendered = image_engine.render(template, form_data, output_format=output_format)
-            if dpi_warning := dpi_mismatch_warning(printer_obj, template):
-                logging.getLogger(__name__).warning(dpi_warning)
-        else:
-            rendered = jinja_engine.render(template, form_data)
+        rendered = render_label(template, form_data, printer_obj, jinja_engine, _app_state.get("image_engine"))
     except Exception as e:
         return _page_wrapper(
             c.Heading(text="Error", level=2),

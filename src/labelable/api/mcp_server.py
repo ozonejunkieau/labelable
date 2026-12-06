@@ -5,12 +5,12 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from labelable.api.template_crud import TemplateCRUDError, create_template_on_disk, update_template_on_disk
-from labelable.models.job import PrintJob, resolve_quantity
-from labelable.models.template import EngineType, TemplateConfig
-from labelable.printers import dpi_mismatch_warning
+from labelable.models.template import TemplateConfig
+from labelable.printing import PrintError, render_preview, select_printer, submit_print
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +49,26 @@ def set_app_state(
     _app_state["download_google_fonts"] = download_google_fonts
 
 
-def create_mcp_server() -> MCPServer:
+def _parse_template(template_json: str) -> TemplateConfig:
+    try:
+        data = json.loads(template_json)
+    except json.JSONDecodeError as e:
+        raise ToolError(f"Invalid JSON: {e}") from e
+    try:
+        return TemplateConfig.model_validate(data)
+    except Exception as e:
+        raise ToolError(f"Invalid template schema: {e}") from e
+
+
+def create_mcp_server(allow_template_writes: bool = False) -> MCPServer:
     """Create and configure the MCP server with all tools.
 
     Statelessness is configured on the session manager in app.py rather than
     here - MCPServer takes no transport settings of its own.
+
+    Tool failures raise ``ToolError``, which the SDK reports as an MCP error
+    result (``isError: true``). ``create_template`` and ``update_template`` are
+    only registered when ``allow_template_writes`` is true.
     """
     mcp = MCPServer("Labelable")
 
@@ -116,13 +131,47 @@ def create_mcp_server() -> MCPServer:
         Args:
             name: Template name to look up.
 
-        Returns the full template config as JSON, or an error message if not found.
+        Returns the full template config as JSON; fails if the template does not exist.
         """
         templates = _app_state.get("templates", {})
         if name not in templates:
-            return json.dumps({"error": f"Template '{name}' not found"})
+            raise ToolError(f"Template '{name}' not found")
         template = templates[name]
         return json.dumps(template.model_dump(exclude_none=True, mode="json"))
+
+    @mcp.tool()
+    async def preview_label(
+        template_name: str,
+        data: dict[str, Any],
+        printer: str | None = None,
+    ) -> list[Image | str]:
+        """Render a label without printing it.
+
+        Nothing is sent to a printer. For image templates this returns a PNG image of
+        the label; for text (Jinja ZPL/EPL2) templates it returns the rendered printer
+        commands as text. Use this to check a label before print_label.
+
+        Args:
+            template_name: Name of the template to use.
+            data: Dictionary of field values for the template.
+            printer: Printer name (optional; checked against the template if given).
+        """
+        templates = _app_state.get("templates", {})
+        if template_name not in templates:
+            raise ToolError(f"Template '{template_name}' not found")
+        template = templates[template_name]
+        try:
+            if printer:
+                select_printer(template, _app_state.get("printers", {}), printer)
+            rendered = render_preview(template, data, _app_state.get("jinja_engine"), _app_state.get("image_engine"))
+        except PrintError as e:
+            raise ToolError(e.message) from e
+        except Exception as e:
+            raise ToolError(f"Template rendering failed: {e}") from e
+
+        if isinstance(rendered, bytes):
+            return [Image(data=rendered, format="png"), f"Preview of '{template_name}' (not printed)"]
+        return [rendered]
 
     @mcp.tool()
     async def print_label(
@@ -131,7 +180,11 @@ def create_mcp_server() -> MCPServer:
         printer: str | None = None,
         quantity: int = 1,
     ) -> str:
-        """Print a label using a template.
+        """Print a label using a template. This produces a physical label.
+
+        Check it with preview_label first. If the printer is offline the job is only
+        queued (queued is true, printer_online false) and prints when the printer
+        returns; use get_job_status to follow it.
 
         Args:
             template_name: Name of the template to use.
@@ -139,154 +192,117 @@ def create_mcp_server() -> MCPServer:
             printer: Printer name to use (optional, auto-selects if not specified).
             quantity: Number of copies to print (default 1).
 
-        Returns a JSON object with job_id, status, and message.
+        Returns a JSON object with job_id, status, printer, printer_online, queued and message.
         """
-        templates = _app_state.get("templates", {})
-        printers = _app_state.get("printers", {})
+        try:
+            outcome = await submit_print(
+                template_name,
+                data,
+                printer,
+                quantity,
+                templates=_app_state.get("templates", {}),
+                printers=_app_state.get("printers", {}),
+                queue=_app_state.get("queue"),
+                jinja_engine=_app_state.get("jinja_engine"),
+                image_engine=_app_state.get("image_engine"),
+            )
+        except PrintError as e:
+            raise ToolError(e.message) from e
+
+        if outcome.printer_online:
+            message = "Label submitted for printing"
+        else:
+            message = f"Label queued - printer '{outcome.printer_name}' is offline"
+        return json.dumps(
+            {
+                "job_id": str(outcome.job.id),
+                "status": outcome.job.status.value,
+                "printer": outcome.printer_name,
+                "printer_online": outcome.printer_online,
+                "queued": not outcome.printer_online,
+                "message": message,
+            }
+        )
+
+    @mcp.tool()
+    async def get_job_status(job_id: str) -> str:
+        """Get the status of a print job.
+
+        Args:
+            job_id: The job_id returned by print_label.
+
+        Returns a JSON object with job_id, status (pending, printing, completed, failed
+        or expired) and message. Jobs are held in memory only and are lost on restart.
+        """
         queue = _app_state.get("queue")
-        jinja_engine = _app_state.get("jinja_engine")
-        image_engine = _app_state.get("image_engine")
-
-        if queue is None or jinja_engine is None:
-            return json.dumps({"error": "Server not fully initialized"})
-
-        if template_name not in templates:
-            return json.dumps({"error": f"Template '{template_name}' not found"})
-
-        template = templates[template_name]
-
-        # Determine printer
-        printer_name = printer
-        if not printer_name:
-            for name in printers:
-                if name in template.supported_printers:
-                    printer_name = name
-                    break
-
-        if not printer_name:
-            return json.dumps({"error": "No printer specified and no compatible printer found"})
-
-        if printer_name not in printers:
-            return json.dumps({"error": f"Printer '{printer_name}' not found"})
-
-        target_printer = printers[printer_name]
-
-        if printer_name not in template.supported_printers:
-            return json.dumps({"error": f"Printer '{printer_name}' not in template's supported_printers list"})
-
-        try:
-            quantity = resolve_quantity(quantity, template.quantity)
-        except ValueError as e:
-            return json.dumps({"error": str(e)})
-
-        render_context = {**data, "quantity": quantity}
-
-        try:
-            if template.engine == EngineType.IMAGE:
-                if not image_engine:
-                    return json.dumps({"error": "Image engine not initialized"})
-                output_format = target_printer.output_format
-                rendered = image_engine.render(template, render_context, output_format=output_format)
-                if dpi_warning := dpi_mismatch_warning(target_printer, template):
-                    logger.warning(dpi_warning)
-            else:
-                rendered = jinja_engine.render(template, render_context)
-        except Exception as e:
-            return json.dumps({"error": f"Template rendering failed: {e}"})
-
-        job = PrintJob(
-            template_name=template_name,
-            printer_name=printer_name,
-            data=data,
-            quantity=quantity,
-            rendered_content=rendered,
-        )
-
-        await queue.submit(job)
-
+        if queue is None:
+            raise ToolError("Print queue not initialized")
+        job = queue.get_job(job_id)
+        if not job:
+            raise ToolError(f"Job '{job_id}' not found")
         return json.dumps(
             {
-                "job_id": str(job.id),
+                "job_id": job_id,
                 "status": job.status.value,
-                "message": "Label submitted for printing",
+                "message": job.error_message or f"Job status: {job.status}",
             }
         )
 
-    @mcp.tool()
-    async def create_template(template_json: str) -> str:
-        """Create a new label template.
+    if allow_template_writes:
 
-        Args:
-            template_json: JSON string of the template configuration. Must include at minimum
-                'name' and 'dimensions' (with width_mm/height_mm). See get_template for
-                the full schema.
+        @mcp.tool()
+        async def create_template(template_json: str) -> str:
+            """Create a new label template.
 
-        Returns a JSON object with name, status ("created"), and message.
-        """
-        templates = _app_state.get("templates", {})
-        templates_path = _app_state.get("templates_path")
-        if templates_path is None:
-            return json.dumps({"error": "Templates path not configured"})
+            Args:
+                template_json: JSON string of the template configuration. Must include at minimum
+                    'name' and 'dimensions' (with width_mm/height_mm). See get_template for
+                    the full schema.
 
-        try:
-            data = json.loads(template_json)
-        except json.JSONDecodeError as e:
-            return json.dumps({"error": f"Invalid JSON: {e}"})
+            Returns a JSON object with name, status ("created"), and message.
+            """
+            templates = _app_state.get("templates", {})
+            templates_path = _app_state.get("templates_path")
+            if templates_path is None:
+                raise ToolError("Templates path not configured")
+            template = _parse_template(template_json)
+            try:
+                create_template_on_disk(template, templates_path, templates, **_font_settings())
+            except TemplateCRUDError as e:
+                raise ToolError(e.message) from e
+            return json.dumps(
+                {
+                    "name": template.name,
+                    "status": "created",
+                    "message": f"Template '{template.name}' created",
+                }
+            )
 
-        try:
-            template = TemplateConfig.model_validate(data)
-        except Exception as e:
-            return json.dumps({"error": f"Invalid template schema: {e}"})
+        @mcp.tool()
+        async def update_template(name: str, template_json: str) -> str:
+            """Update an existing label template.
 
-        try:
-            create_template_on_disk(template, templates_path, templates, **_font_settings())
-        except TemplateCRUDError as e:
-            return json.dumps({"error": e.message})
+            Args:
+                name: Name of the template to update (must already exist).
+                template_json: JSON string of the updated template configuration.
 
-        return json.dumps(
-            {
-                "name": template.name,
-                "status": "created",
-                "message": f"Template '{template.name}' created",
-            }
-        )
-
-    @mcp.tool()
-    async def update_template(name: str, template_json: str) -> str:
-        """Update an existing label template.
-
-        Args:
-            name: Name of the template to update (must already exist).
-            template_json: JSON string of the updated template configuration.
-
-        Returns a JSON object with name, status ("updated"), and message.
-        """
-        templates = _app_state.get("templates", {})
-        templates_path = _app_state.get("templates_path")
-        if templates_path is None:
-            return json.dumps({"error": "Templates path not configured"})
-
-        try:
-            data = json.loads(template_json)
-        except json.JSONDecodeError as e:
-            return json.dumps({"error": f"Invalid JSON: {e}"})
-
-        try:
-            template = TemplateConfig.model_validate(data)
-        except Exception as e:
-            return json.dumps({"error": f"Invalid template schema: {e}"})
-
-        try:
-            update_template_on_disk(name, template, templates_path, templates, **_font_settings())
-        except TemplateCRUDError as e:
-            return json.dumps({"error": e.message})
-
-        return json.dumps(
-            {
-                "name": template.name,
-                "status": "updated",
-                "message": f"Template '{name}' updated",
-            }
-        )
+            Returns a JSON object with name, status ("updated"), and message.
+            """
+            templates = _app_state.get("templates", {})
+            templates_path = _app_state.get("templates_path")
+            if templates_path is None:
+                raise ToolError("Templates path not configured")
+            template = _parse_template(template_json)
+            try:
+                update_template_on_disk(name, template, templates_path, templates, **_font_settings())
+            except TemplateCRUDError as e:
+                raise ToolError(e.message) from e
+            return json.dumps(
+                {
+                    "name": template.name,
+                    "status": "updated",
+                    "message": f"Template '{name}' updated",
+                }
+            )
 
     return mcp

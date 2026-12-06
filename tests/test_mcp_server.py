@@ -1,5 +1,6 @@
 """Tests for MCP server tools."""
 
+import base64
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -8,8 +9,11 @@ import pytest
 
 mcp_mod = pytest.importorskip("mcp")
 
+from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
+
 from labelable.api.mcp_server import create_mcp_server, set_app_state  # noqa: E402
-from labelable.models.template import LabelDimensions, TemplateConfig, TemplateField  # noqa: E402
+from labelable.models.job import JobStatus, PrintJob  # noqa: E402
+from labelable.models.template import EngineType, LabelDimensions, TemplateConfig, TemplateField  # noqa: E402
 
 
 def _make_template(name: str = "test-label") -> TemplateConfig:
@@ -67,8 +71,8 @@ def setup_state(tmp_path: Path):
 
 @pytest.fixture
 def mcp_server(setup_state):
-    """Create an MCP server instance."""
-    return create_mcp_server()
+    """Create an MCP server instance with the template write tools enabled."""
+    return create_mcp_server(allow_template_writes=True)
 
 
 class TestListPrinters:
@@ -312,10 +316,183 @@ class TestUpdateTemplate:
 
 
 async def _call_tool(mcp_server, tool_name: str, arguments: dict) -> str:
-    """Call an MCP tool directly and return the text result."""
-    result = await mcp_server.call_tool(tool_name, arguments)
+    """Call an MCP tool directly and return the text result.
+
+    A tool failure (``ToolError``, reported to clients as ``isError: true``) is
+    returned as ``{"error": message}`` JSON so the failure cases below can
+    assert on the message; TestToolErrors checks the error behaviour itself.
+    """
+    try:
+        result = await mcp_server.call_tool(tool_name, arguments)
+    except ToolError as e:
+        return json.dumps({"error": str(e)})
     # MCPServer.call_tool returns a CallToolResult; mcp 1.x returned a
     # (content_list, metadata) tuple.
     content_list = result.content
     assert len(content_list) > 0
     return content_list[0].text
+
+
+class TestToolErrors:
+    """Failures are MCP errors (isError true), not JSON text in a success result."""
+
+    async def test_failure_raises_tool_error(self, mcp_server, setup_state):
+        with pytest.raises(ToolError, match="not found"):
+            await mcp_server.call_tool("get_template", {"name": "nonexistent"})
+
+    async def test_print_failure_raises_tool_error(self, mcp_server, setup_state):
+        with pytest.raises(ToolError, match="not found"):
+            await mcp_server.call_tool("print_label", {"template_name": "nope", "data": {}})
+        setup_state["queue"].submit.assert_not_called()
+
+    async def test_render_failure_raises_tool_error(self, mcp_server, setup_state):
+        setup_state["jinja_engine"].render.side_effect = RuntimeError("boom")
+        with pytest.raises(ToolError, match="Template rendering failed: boom"):
+            await mcp_server.call_tool("print_label", {"template_name": "test-label", "data": {}, "printer": "zpl"})
+
+
+class TestPrintLabelOffline:
+    async def test_online_printer_not_reported_queued(self, mcp_server, setup_state):
+        data = json.loads(
+            await _call_tool(mcp_server, "print_label", {"template_name": "test-label", "data": {"title": "x"}})
+        )
+        assert data["printer_online"] is True
+        assert data["queued"] is False
+        assert data["printer"] == "zpl"
+        assert data["message"] == "Label submitted for printing"
+
+    async def test_offline_printer_reports_queued(self, mcp_server, setup_state):
+        setup_state["printers"]["zpl"].is_online.return_value = False
+        data = json.loads(
+            await _call_tool(mcp_server, "print_label", {"template_name": "test-label", "data": {"title": "x"}})
+        )
+        assert data["printer_online"] is False
+        assert data["queued"] is True
+        assert data["message"] == "Label queued - printer 'zpl' is offline"
+        # Still submitted, so it prints when the printer returns
+        setup_state["queue"].submit.assert_called_once()
+
+    async def test_unsupported_printer_rejected(self, mcp_server, setup_state):
+        setup_state["printers"]["other"] = _mock_printer("other")
+        result = json.loads(
+            await _call_tool(mcp_server, "print_label", {"template_name": "test-label", "data": {}, "printer": "other"})
+        )
+        assert "supported_printers" in result["error"]
+
+
+class TestGetJobStatus:
+    async def test_returns_status(self, mcp_server, setup_state):
+        job = PrintJob(template_name="test-label", printer_name="zpl", data={}, status=JobStatus.COMPLETED)
+        setup_state["queue"].get_job = MagicMock(return_value=job)
+        data = json.loads(await _call_tool(mcp_server, "get_job_status", {"job_id": str(job.id)}))
+        assert data == {"job_id": str(job.id), "status": "completed", "message": "Job status: completed"}
+
+    async def test_failed_job_reports_error_message(self, mcp_server, setup_state):
+        job = PrintJob(
+            template_name="t", printer_name="zpl", data={}, status=JobStatus.FAILED, error_message="paper out"
+        )
+        setup_state["queue"].get_job = MagicMock(return_value=job)
+        data = json.loads(await _call_tool(mcp_server, "get_job_status", {"job_id": str(job.id)}))
+        assert data["status"] == "failed"
+        assert data["message"] == "paper out"
+
+    async def test_unknown_job_is_an_error(self, mcp_server, setup_state):
+        setup_state["queue"].get_job = MagicMock(return_value=None)
+        with pytest.raises(ToolError, match="not found"):
+            await mcp_server.call_tool("get_job_status", {"job_id": "nope"})
+
+
+class TestPreviewLabel:
+    async def test_jinja_template_returns_rendered_text(self, mcp_server, setup_state):
+        result = await mcp_server.call_tool("preview_label", {"template_name": "test-label", "data": {"title": "x"}})
+        assert [c.type for c in result.content] == ["text"]
+        assert result.content[0].text == "^XA^FDTest^FS^XZ"
+        # Nothing printed or queued
+        setup_state["queue"].submit.assert_not_called()
+
+    async def test_image_template_returns_png(self, mcp_server, setup_state):
+        template = _make_template("img")
+        template.engine = EngineType.IMAGE
+        setup_state["templates"]["img"] = template
+        png = b"\x89PNG\r\n\x1a\nfake"
+        image_engine = MagicMock()
+        image_engine.render_preview = MagicMock(return_value=png)
+        set_app_state(
+            setup_state["printers"],
+            setup_state["templates"],
+            setup_state["queue"],
+            setup_state["jinja_engine"],
+            image_engine,
+            templates_path=setup_state["tmp_path"],
+        )
+        result = await mcp_server.call_tool("preview_label", {"template_name": "img", "data": {"title": "x"}})
+        image = result.content[0]
+        assert image.type == "image"
+        assert image.mime_type == "image/png"
+        assert base64.b64decode(image.data) == png
+        setup_state["queue"].submit.assert_not_called()
+
+    async def test_real_image_engine_renders_a_png(self, setup_state):
+        from labelable.models.template import BoundingBox, TextElement
+        from labelable.templates.image_engine import ImageTemplateEngine
+
+        template = TemplateConfig(
+            name="real",
+            dimensions=LabelDimensions(width_mm=40, height_mm=20),
+            supported_printers=["zpl"],
+            engine=EngineType.IMAGE,
+            fields=[TemplateField(name="title", type="string", required=True)],
+            elements=[
+                TextElement(
+                    type="text",
+                    field="title",
+                    bounds=BoundingBox(x_mm=2, y_mm=2, width_mm=36, height_mm=10),
+                    font_size=12,
+                )
+            ],
+        )
+        setup_state["templates"]["real"] = template
+        set_app_state(
+            setup_state["printers"],
+            setup_state["templates"],
+            setup_state["queue"],
+            setup_state["jinja_engine"],
+            ImageTemplateEngine(),
+        )
+        result = await create_mcp_server().call_tool(
+            "preview_label", {"template_name": "real", "data": {"title": "Hi"}}
+        )
+        image = result.content[0]
+        assert image.type == "image"
+        assert base64.b64decode(image.data).startswith(b"\x89PNG")
+
+    async def test_unknown_template_is_an_error(self, mcp_server, setup_state):
+        with pytest.raises(ToolError, match="not found"):
+            await mcp_server.call_tool("preview_label", {"template_name": "nope", "data": {}})
+
+    async def test_bad_printer_is_an_error(self, mcp_server, setup_state):
+        with pytest.raises(ToolError, match="Printer 'nope' not found"):
+            await mcp_server.call_tool("preview_label", {"template_name": "test-label", "data": {}, "printer": "nope"})
+
+    async def test_render_failure_is_an_error(self, mcp_server, setup_state):
+        setup_state["jinja_engine"].render.side_effect = RuntimeError("missing field")
+        with pytest.raises(ToolError, match="Template rendering failed: missing field"):
+            await mcp_server.call_tool("preview_label", {"template_name": "test-label", "data": {}})
+
+
+class TestTemplateWritesGate:
+    async def test_write_tools_absent_by_default(self, setup_state):
+        names = {t.name for t in await create_mcp_server().list_tools()}
+        assert {"list_printers", "list_templates", "get_template", "print_label", "preview_label"} <= names
+        assert "get_job_status" in names
+        assert "create_template" not in names
+        assert "update_template" not in names
+
+    async def test_write_tools_present_when_enabled(self, setup_state):
+        names = {t.name for t in await create_mcp_server(allow_template_writes=True).list_tools()}
+        assert {"create_template", "update_template"} <= names
+
+    async def test_disabled_create_cannot_be_called(self, setup_state):
+        with pytest.raises(ToolError):
+            await create_mcp_server().call_tool("create_template", {"template_json": "{}"})
+        assert list(setup_state["tmp_path"].iterdir()) == []

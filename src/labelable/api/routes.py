@@ -10,10 +10,10 @@ from pydantic import BaseModel, Field
 
 from labelable.api import auth
 from labelable.api.template_crud import TemplateCRUDError, create_template_on_disk, update_template_on_disk
-from labelable.models.job import MAX_QUANTITY, JobStatus, PrintJob, resolve_quantity
+from labelable.models.job import MAX_QUANTITY, JobStatus
 from labelable.models.printer import BridgeConnection, HealthcheckConfig, PrinterConfig, PrinterType
-from labelable.models.template import EngineType, TemplateConfig, TemplateField
-from labelable.printers import dpi_mismatch_warning
+from labelable.models.template import TemplateConfig, TemplateField
+from labelable.printing import PrintError, submit_print
 
 logger = logging.getLogger(__name__)
 
@@ -279,102 +279,36 @@ async def print_label(template_name: str, request: PrintRequest) -> PrintRespons
 
     Returns 200 if printed immediately, 202 if queued.
     """
-    templates = _app_state.get("templates", {})
-    printers = _app_state.get("printers", {})
-    queue = _app_state.get("queue")
-    jinja_engine = _app_state.get("jinja_engine")
-
-    if queue is None:
-        raise HTTPException(status_code=500, detail="Print queue not initialized")
-    if jinja_engine is None:
-        raise HTTPException(status_code=500, detail="Template engine not initialized")
-
-    # Validate template
-    if template_name not in templates:
-        raise HTTPException(status_code=404, detail=f"Template '{template_name}' not found")
-
-    template = templates[template_name]
-
-    # Determine printer
-    printer_name = request.printer
-    if not printer_name:
-        # Find first available printer that supports this template
-        for name, _printer in printers.items():
-            if name in template.supported_printers:
-                printer_name = name
-                break
-
-    if not printer_name:
-        raise HTTPException(
-            status_code=400,
-            detail="No printer specified and no compatible printer found",
-        )
-
-    if printer_name not in printers:
-        raise HTTPException(status_code=404, detail=f"Printer '{printer_name}' not found")
-
-    printer = printers[printer_name]
-
-    # Validate printer supports template
-    if printer_name not in template.supported_printers:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Printer '{printer_name}' not in template's supported_printers list",
-        )
-
-    # A template's fixed quantity wins over the request
-    quantity = resolve_quantity(request.quantity, template.quantity)
-
-    # Add quantity to context for template use (e.g., "1 of {{ quantity }}")
-    render_context = {**request.data, "quantity": quantity}
-
-    # Render template using the appropriate engine
     try:
-        if template.engine == EngineType.IMAGE:
-            image_engine = _app_state.get("image_engine")
-            if not image_engine:
-                raise HTTPException(status_code=500, detail="Image engine not initialized")
-            # Determine output format from the printer transport
-            output_format = printer.output_format  # "zpl", "epl2", "ptouch", "ptouch_raw"
-            rendered = image_engine.render(template, render_context, output_format=output_format)
-            if dpi_warning := dpi_mismatch_warning(printer, template):
-                logger.warning(dpi_warning)
-        else:
-            rendered = jinja_engine.render(template, render_context)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Template rendering failed: {e}") from e
+        outcome = await submit_print(
+            template_name,
+            request.data,
+            request.printer,
+            request.quantity,
+            templates=_app_state.get("templates", {}),
+            printers=_app_state.get("printers", {}),
+            queue=_app_state.get("queue"),
+            jinja_engine=_app_state.get("jinja_engine"),
+            image_engine=_app_state.get("image_engine"),
+        )
+    except PrintError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message) from e
 
-    # Create print job
-    job = PrintJob(
-        template_name=template_name,
-        printer_name=printer_name,
-        data=request.data,
-        quantity=quantity,
-        rendered_content=rendered,
-    )
-
-    # Check if printer is online
-    is_online = await printer.online_status()
-
-    # Submit to queue
-    await queue.submit(job)
-
-    if is_online:
+    if outcome.printer_online:
         return PrintResponse(
-            job_id=str(job.id),
+            job_id=str(outcome.job.id),
             status=JobStatus.PENDING,
             message="Label submitted for printing",
         )
-    else:
-        # Return 202 Accepted for queued jobs
-        raise HTTPException(
-            status_code=status.HTTP_202_ACCEPTED,
-            detail=PrintResponse(
-                job_id=str(job.id),
-                status=JobStatus.PENDING,
-                message=f"Label queued - printer '{printer_name}' is offline",
-            ).model_dump(),
-        )
+    # Return 202 Accepted for queued jobs
+    raise HTTPException(
+        status_code=status.HTTP_202_ACCEPTED,
+        detail=PrintResponse(
+            job_id=str(outcome.job.id),
+            status=JobStatus.PENDING,
+            message=f"Label queued - printer '{outcome.printer_name}' is offline",
+        ).model_dump(),
+    )
 
 
 @router.get("/jobs/{job_id}")

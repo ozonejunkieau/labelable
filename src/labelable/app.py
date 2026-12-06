@@ -222,7 +222,7 @@ async def lifespan(app: FastAPI):
                     fonts_dir=fonts_path,
                     download_google_fonts=_config.download_google_fonts,
                 )
-                mcp = create_mcp_server()
+                mcp = create_mcp_server(allow_template_writes=_config.mcp_allow_template_writes)
 
                 # Manage session manager lifecycle directly (bypass streamable_http_app()
                 # which bundles its own lifespan and internal /mcp route that don't work
@@ -238,7 +238,10 @@ async def lifespan(app: FastAPI):
                 # so Starlette treats the endpoint as ASGI (accepts all methods)
                 mcp_asgi_app = auth.McpAuthMiddleware(StreamableHTTPASGIApp(session_manager), str(_config.api_key))
                 app.router.routes.insert(0, Route("/mcp", endpoint=mcp_asgi_app))
-                logger.info("MCP server mounted at /mcp (API key required)")
+                logger.info(
+                    "MCP server mounted at /mcp (API key required, template writes %s)",
+                    "enabled" if _config.mcp_allow_template_writes else "disabled",
+                )
             except ImportError:
                 logger.warning("MCP enabled but 'mcp' package not installed. Install with: uv sync --group mcp")
 

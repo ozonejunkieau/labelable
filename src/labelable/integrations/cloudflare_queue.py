@@ -17,7 +17,7 @@ import aiohttp
 from labelable.config import AppConfig
 from labelable.models.job import PrintJob, resolve_quantity
 from labelable.models.template import EngineType
-from labelable.printers import dpi_mismatch_warning
+from labelable.printing import render_label
 
 logger = logging.getLogger(__name__)
 
@@ -137,18 +137,12 @@ async def _process_message(
         return True
     context["quantity"] = quantity
 
-    # Render
+    # Render (shared with REST and MCP)
+    if template.engine == EngineType.IMAGE and image_engine is None:
+        logger.error("CF queue: image engine not initialized, will retry")
+        return False
     try:
-        if template.engine == EngineType.IMAGE:
-            if image_engine is None:
-                logger.error("CF queue: image engine not initialized, will retry")
-                return False
-            output_format = printer.output_format  # "zpl", "epl2", "ptouch", "ptouch_raw"
-            rendered = image_engine.render(template, context, output_format=output_format)
-            if dpi_warning := dpi_mismatch_warning(printer, template):
-                logger.warning(dpi_warning)
-        else:
-            rendered = jinja_engine.render(template, context)
+        rendered = render_label(template, context, printer, jinja_engine, image_engine)
     except Exception:
         # Ack (discard) on render failure to avoid a poison-pill loop
         logger.exception(
