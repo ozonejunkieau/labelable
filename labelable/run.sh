@@ -29,8 +29,15 @@ templates_dir: /config/labelable/templates
 #   - X-API-Key header
 #   - Authorization: Bearer <key> header
 #   - api_key query parameter
-# Requests via Home Assistant Ingress (sidebar) don't need the key.
+# Requests through Home Assistant Ingress (sidebar) don't need the key.
+# The key also protects /mcp and the web UI's print and reload actions.
 # api_key: your-secret-key-here
+
+# MCP server for AI assistants, at /mcp. Needs api_key (not mounted without one).
+# mcp_enabled: true
+# mcp_allow_template_writes: false  # true adds create_template / update_template
+# Only change this if the HA ingress proxy is not 172.30.32.2:
+# ingress_trusted_proxies: ["172.30.32.2"]
 
 # User mapping: Home Assistant user ID -> display name
 # Get user IDs from: Settings → People → click user → see URL

@@ -341,33 +341,59 @@ If `api_key` is set in config, requests must authenticate via one of:
 | `Authorization` header | `Authorization: Bearer your-secret-key` |
 | Query parameter | `?api_key=your-secret-key` |
 
-**Note:** Requests via Home Assistant Ingress (sidebar UI) are automatically authenticated and don't need the API key.
+**Note:** Requests that genuinely arrive through Home Assistant Ingress (the sidebar UI) are authenticated by HA and don't need the API key. See [Security](#security) for how "genuinely" is decided.
 
-> [!WARNING]
-> **The API key is not a complete access control.** It is checked on the REST API
-> (`/api/v1/...`) only, and can be bypassed. Treat any network that can reach
-> ports 7979/7980 as able to print, create templates and reload them. See
-> [Security](#security).
+### MCP Server
+
+Labelable can expose its tools to AI assistants over MCP (Model Context Protocol), for example Claude Code. It is off by default and **needs `api_key`**: with `mcp_enabled: true` and no key, `/mcp` is not mounted and an error is logged.
+
+```yaml
+api_key: your-secret-key-here
+mcp_enabled: true
+# mcp_allow_template_writes: true   # also register create_template / update_template (default false)
+```
+
+The server is at `/mcp` (Streamable HTTP, stateless) and takes the same key as the REST API, as `Authorization: Bearer <key>` or `X-API-Key: <key>` (the `api_key` query parameter is not accepted). Requests without a valid key get `401` with a JSON body. In the add-on, enable port 7980 and `ssl` and use `https://<host>:7980/mcp`.
+
+| Tool | What it does |
+|------|--------------|
+| `list_printers` | Printers with online state, queue size, errors |
+| `list_templates` / `get_template` | Template summaries and full config |
+| `preview_label` | Render without printing: a PNG for image templates, the rendered commands as text for Jinja templates |
+| `print_label` | Print (physical side effect). If the printer is offline the job is queued and the result says `queued: true` |
+| `get_job_status` | Status of a job by `job_id` |
+| `create_template` / `update_template` | Only when `mcp_allow_template_writes: true` |
+
+Tool failures are returned as MCP errors (`isError: true`).
+
+Install the optional dependency with `uv sync --group mcp` (the add-on image includes it).
 
 ### Security
 
-Known limitations of the API key (`api_key`), as of 0.5.1:
+How access control works (0.8.0 onwards):
+
+- **API key (`api_key`).** When set, it is required on the REST API (`/api/v1/...`), on `/mcp`, and on the web UI's action routes (`POST /api/print/{template}/submit`, `POST /api/print/{template}/preview` and `/api/reload-templates`). With no key configured, the REST API and UI are open (as before) and MCP is disabled.
+- **HA Ingress is trusted only from the ingress proxy.** `X-Ingress-Path` skips the key and sets the URL prefix for the UI, but only when the connection comes from a trusted proxy address (`ingress_trusted_proxies`, default `["172.30.32.2"]`, the HA supervisor's ingress proxy; IPs or CIDR ranges) **and** arrives on the ingress HTTP port (7979). From any other peer, or on the HTTPS port, the header is ignored and the key is required. In dual HTTP+HTTPS mode, HTTP requests that did not come through the ingress proxy get `403`.
+- **MCP prints physical labels**, so it needs the key, and the tools that write templates are off unless you set `mcp_allow_template_writes: true`.
+
+Remaining limitations:
 
 | Gap | Effect |
 |-----|--------|
-| **`X-Ingress-Path` is trusted from any client.** A request carrying this header skips the key check (`api/routes.py`, `verify_api_key`) and, in dual HTTP+HTTPS mode, the block on direct HTTP access (`app.py`, `IngressPathMiddleware`). Only HA Ingress should send it, but nothing verifies that it did. | Anyone who can reach port 7979 or 7980 can call the whole REST API without the key. |
-| **The web UI's action routes are not covered by the key.** `POST /api/print/{template}/submit`, `POST /api/print/{template}/preview` and `/api/reload-templates` are on the UI router, which has no key dependency. | Anyone who can reach the port can print any template and reload templates. |
-| **The MCP endpoint (`/mcp`) does not check the key** when `mcp_enabled: true`. | Anyone who can reach the port can print and create or update templates through MCP. |
+| **The UI's read-only pages are not covered by the key** (the home page, print forms, printer and job pages under `/api/`). | Anyone who can reach the port can see printer names, templates and job details. They cannot print, reload templates or change anything without the key. |
+| **With `api_key` unset, everything but MCP is open**, including REST template creation. | Set `api_key` if the port is reachable from anywhere you do not trust. |
+| **The UI cannot send a key.** With `api_key` set, using the web UI's print and reload buttons directly on port 7979/7980 (not through HA Ingress) fails with 401. | Use the sidebar. |
+| **`ingress_trusted_proxies` is matched against the TCP peer address.** Uvicorn is not told to trust `X-Forwarded-For` beyond localhost. | If you put another reverse proxy in front of Labelable, its address is the peer. Do not list it as an ingress proxy unless it is the HA ingress proxy. |
 
 What this means in practice:
 
 - **Don't expose ports 7979/7980 beyond a network you trust.** HA Ingress (the
   sidebar) does not need either port mapped; leave them unmapped in the add-on's
   Network settings unless something outside HA must reach Labelable.
-- Template creation is part of what is exposed. Jinja templates are rendered in
+- Template creation is part of what is exposed on the REST API. Jinja templates are rendered in
   a sandbox (since 0.5.2), so a template cannot run arbitrary code, but it can
   still send any command a printer accepts.
-- Leave `mcp_enabled` off unless the port is only reachable by trusted clients.
+- Use a long random `api_key`, and prefer the HTTPS port for anything that sends it.
 
 ### API Endpoints
 

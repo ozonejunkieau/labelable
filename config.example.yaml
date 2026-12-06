@@ -12,10 +12,11 @@ templates_dir: ./templates
 #   - X-API-Key header
 #   - Authorization: Bearer <key> header
 #   - api_key query parameter
-# Requests via Home Assistant Ingress (sidebar) bypass this check.
-# NOTE: the key only protects the REST API (/api/v1) and can be bypassed;
-# the web UI's print routes and /mcp are not covered. Keep the ports on a
-# trusted network. See "Security" in README.md.
+# Requests that genuinely come through Home Assistant Ingress (sidebar) bypass
+# this check: the X-Ingress-Path header is only honoured from a trusted ingress
+# proxy (ingress_trusted_proxies below) on the ingress HTTP port (7979).
+# The key also protects /mcp and the web UI's print and reload actions.
+# See "Security" in README.md.
 # api_key: your-secret-key-here
 
 # User mapping for Home Assistant Ingress (maps HA user IDs to display names)
@@ -26,10 +27,21 @@ user_mapping:
 # Default user when not accessed via HA or user not in mapping
 default_user: ""
 
+# Peers trusted to send X-Ingress-Path (the HA supervisor's ingress proxy).
+# IPs or CIDR ranges. The header is ignored from anyone else.
+# ingress_trusted_proxies:
+#   - 172.30.32.2
+
 # Enable MCP server for AI assistant integration (optional)
 # Mounts at /mcp using Streamable HTTP transport
 # Requires: uv sync --group mcp
+# REQUIRES api_key: without one, /mcp is not mounted and an error is logged.
+# Clients send the key as "Authorization: Bearer <key>" or "X-API-Key: <key>".
 # mcp_enabled: true
+
+# Also register the create_template and update_template MCP tools
+# (default false: MCP can list, preview and print, but not change templates)
+# mcp_allow_template_writes: true
 
 # Cloudflare Queue consumer (optional)
 # Receives print jobs pushed to a Cloudflare Queue by external systems

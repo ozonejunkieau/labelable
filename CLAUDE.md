@@ -56,6 +56,7 @@ src/labelable/
 ├── app.py              # FastAPI application factory
 ├── config.py           # Pydantic settings, loads config.yaml, HA auto-discovery
 ├── queue.py            # In-memory print queue with expiry
+├── printing.py         # Shared print path: printer selection, rendering, job submit
 ├── __main__.py         # Entry point (uv run labelable)
 ├── _extras.py          # Install hint when an optional extra is missing
 ├── models/             # Pydantic data models
@@ -99,6 +100,7 @@ src/labelable/
 │   ├── ptouch.py       # labelable-ptouch USB printer tool
 │   └── bridge.py       # labelable-bridge USB relay daemon
 └── api/
+    ├── auth.py         # API key check, HA ingress trust, MCP auth wrapper
     ├── routes.py       # REST API endpoints
     ├── template_crud.py # Shared template CRUD logic (validation, disk I/O)
     ├── mcp_server.py   # MCP server tools (opt-in via mcp_enabled config)
@@ -211,18 +213,24 @@ printers:
 templates_dir: ./templates
 ```
 
-### API key: known gaps (documented, not fixed)
+### Access control
 
-`api_key` is a partial control, and that is a deliberate, documented state
-(README "Security"), not an oversight to quietly patch:
+Shared code is `api/auth.py`; do not duplicate key checks.
 
-- `verify_api_key` (`api/routes.py`) and `IngressPathMiddleware` (`app.py`)
-  trust an `X-Ingress-Path` header from any client.
-- The UI router (`api/ui.py`: print submit/preview, reload-templates) has no
-  key dependency.
-- The MCP route (`/mcp`) ignores the key.
+- `api_key` (when set) is required on the REST API (`verify_api_key` in
+  `api/routes.py`), on `/mcp` (`auth.McpAuthMiddleware`, no query-param key) and
+  on the UI action routes (`auth.require_api_key` on `submit`, `preview` and
+  `reload-templates` in `api/ui.py`).
+- `X-Ingress-Path` is honoured (auth bypass and `root_path` in
+  `IngressPathMiddleware`) only via `auth.ingress_path(scope)`: the TCP peer
+  must be in `ingress_trusted_proxies` (default `172.30.32.2`) and the request
+  must arrive on `settings.port` (the ingress HTTP port). Spoofed headers are
+  ignored with a warning. Tests build a genuine request with
+  `TestClient(app, base_url="http://testserver:7979", client=("172.30.32.2", 1))`.
+- Still uncovered: the UI's read-only pages, and REST/UI when `api_key` is unset.
+- `tests/conftest.py` resets `auth` state around every test.
 
-If you change any of these, update README "Security" in the same change.
+If you change any of this, update README "Security" in the same change.
 
 ### HA Connection Auto-Discovery
 
@@ -261,14 +269,26 @@ printers: []
 Enable the built-in MCP server to allow AI assistants to interact with printers and templates:
 
 ```yaml
+api_key: your-secret-key   # required
 mcp_enabled: true
+mcp_allow_template_writes: false   # default; true registers create_template/update_template
 ```
 
 Install the MCP dependency: `uv sync --group mcp`
 
-When enabled, the MCP server is mounted at `/mcp` (Streamable HTTP transport, stateless mode). It exposes 6 tools: `list_printers`, `list_templates`, `get_template`, `print_label`, `create_template`, `update_template`.
+When enabled, the MCP server is mounted at `/mcp` (Streamable HTTP transport, stateless mode) behind the same
+`api_key` as REST (`Authorization: Bearer` or `X-API-Key`; 401 JSON otherwise). Tools: `list_printers`,
+`list_templates`, `get_template`, `preview_label` (PNG for image templates, text for Jinja), `print_label`
+(reports `queued`/`printer_online` when the printer is offline), `get_job_status`, and, only when
+`mcp_allow_template_writes` is true, `create_template` and `update_template`. Failures raise `ToolError`
+(`isError: true`).
 
-If `mcp_enabled` is true but the `mcp` package is not installed, a warning is logged and the server starts without MCP.
+If `mcp_enabled` is true but `api_key` is empty, MCP is not mounted and an error is logged. If the `mcp`
+package is not installed, a warning is logged and the server starts without MCP.
+
+`labelable/printing.py` is the one print path (printer selection, `render_label`, `submit_print`,
+`render_preview`) used by REST, MCP, the UI submit route and the Cloudflare consumer. Add behaviour there,
+not in an entry point. `tests/test_mcp_http.py` drives the real `/mcp` route through the app lifespan.
 
 ### TLS / HTTPS
 
@@ -976,6 +996,12 @@ Configuration is in `pyproject.toml` under `[tool.basedpyright]`.
 3. Implement `render(template, context) -> bytes`
 4. Register in engine factory
 
+## Claude Code skill
+
+`skill/SKILL.md` (with `skill/references/`) teaches Claude Code to print project, component, storage and crate
+labels through the MCP server. It is symlinked into `~/.claude/skills/labelable`. Keep it in step with the MCP
+tool list and the templates in `templates/`.
+
 ## Release Process
 
 Before creating a tagged release, complete these steps:
@@ -1038,7 +1064,8 @@ gh run list --limit 1
 The UI must work both directly and via HA Ingress proxy. Key considerations:
 
 ### URL Handling
-- HA Ingress sets `X-Ingress-Path` header with the proxy prefix
+- HA Ingress sets `X-Ingress-Path` header with the proxy prefix. It is only trusted from
+  `ingress_trusted_proxies` on the ingress port (see "Access control")
 - `IngressPathMiddleware` in `app.py` sets ASGI `root_path` from this header
 - FastUI needs two meta tags for correct URL handling:
   - `fastui:APIRootUrl` - Base URL for API calls (e.g., `/api/hassio_ingress/<token>/api`)
