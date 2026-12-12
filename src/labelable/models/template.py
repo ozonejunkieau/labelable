@@ -438,8 +438,10 @@ class TemplateConfig(BaseModel):
             elif field.type == FieldType.USER:
                 # User fields are populated externally from request context
                 # Use value from data if provided, otherwise empty string
-                result[field.name] = data.get(field.name, "")
-            elif field.name in data:
+                result[field.name] = data.get(field.name) or ""
+            elif data.get(field.name) is not None:
+                # A null value (e.g. an empty Obsidian property sent as JSON null) counts as
+                # not provided, so it falls through to the default instead of printing "None"
                 value = data[field.name]
                 # Type coercion/validation
                 if field.type == FieldType.INTEGER:
@@ -465,5 +467,8 @@ class TemplateConfig(BaseModel):
                 result[field.name] = field.default
             elif field.required:
                 raise ValueError(f"Missing required field: {field.name}")
+            elif field.name in data:
+                # Optional, no default, sent as null: blank, never the text "None"
+                result[field.name] = ""
 
         return result

@@ -65,6 +65,31 @@ class TestTemplateConfig:
         with pytest.raises(ValueError, match="Missing required field"):
             sample_template.validate_data({})
 
+    def test_validate_data_null_uses_default(self):
+        """A null value (an empty Obsidian property arrives as JSON null) is not provided:
+        the default applies, and the text "None" never reaches the label."""
+        template = TemplateConfig(
+            name="storage",
+            dimensions=LabelDimensions(width_mm=73, height_mm=20),
+            supported_printers=[PrinterType.ZPL],
+            fields=[
+                TemplateField(name="name", type=FieldType.STRING, required=True),
+                TemplateField(name="description", type=FieldType.STRING, required=False, default=""),
+                TemplateField(name="note", type=FieldType.STRING, required=False),
+                TemplateField(name="count", type=FieldType.INTEGER, required=False, default=1),
+            ],
+            template="{{ name }}",
+        )
+        validated = template.validate_data({"name": "Tray", "description": None, "note": None, "count": None})
+        assert validated["description"] == ""
+        assert validated["note"] == ""
+        assert validated["count"] == 1
+        assert "None" not in validated.values()
+
+    def test_validate_data_null_required_is_missing(self, sample_template: TemplateConfig):
+        with pytest.raises(ValueError, match="Missing required field: title"):
+            sample_template.validate_data({"title": None})
+
     def test_validate_data_type_coercion(self, sample_template: TemplateConfig):
         data = {"title": "Test", "count": "5"}
         validated = sample_template.validate_data(data)

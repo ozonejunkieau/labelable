@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- Fix: a field sent as `null` (such as an empty description from an Obsidian property) printed the text "None". It now counts as not provided: optional fields use their default or stay blank, and a required field reports that it is missing
+
 ## 0.8.0
 
 - **Breaking: MCP now needs `api_key`.** `/mcp` requires the same key as the REST API (`Authorization: Bearer <key>` or `X-API-Key`) and answers 401 without it. With `mcp_enabled: true` and no `api_key`, MCP is not started and an error is logged. **If you use MCP, add `api_key` to your config before upgrading**, then update any MCP client to send the key
