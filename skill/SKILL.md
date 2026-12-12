@@ -60,7 +60,8 @@ by trays and crates (`STT0009`, `STC000A`, `STT000B`); the letter only says whic
 - `uuid` is what the QR code encodes (it links back to the note in Obsidian). It must be the real uuid from the
   register, never made up and never reformatted. A wrong value gives a label that scans to nothing.
 - `project_id` / `storage_id` are immutable identifiers. Copy them exactly.
-- Keep `name` short (it auto-scales but is one line on the 73 mm labels). `description` wraps to about two lines.
+- Keep `name` short (it auto-scales but is one line on the 73 mm labels). On `project-label`, `description` wraps to
+  about two lines; on the storage labels it is **one line** that shrinks to fit, so keep it to about 3-6 words.
 - More detail on each template: [references/templates.md](references/templates.md).
 
 ## 4. Getting the data
