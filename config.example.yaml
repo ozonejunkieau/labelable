@@ -29,6 +29,9 @@ default_user: ""
 
 # Peers trusted to send X-Ingress-Path (the HA supervisor's ingress proxy).
 # IPs or CIDR ranges. The header is ignored from anyone else.
+# Keep this to the proxy's single address: don't widen it to the add-on's
+# Docker network (e.g. 172.30.32.0/23). Connections to mapped ports can arrive
+# from that network's gateway, and would then be trusted without a key.
 # ingress_trusted_proxies:
 #   - 172.30.32.2
 

@@ -2,7 +2,7 @@
 
 ## 0.8.0
 
-- **Breaking: MCP now needs `api_key`.** `/mcp` requires the same key as the REST API (`Authorization: Bearer <key>` or `X-API-Key`) and answers 401 without it. With `mcp_enabled: true` and no `api_key`, MCP is not started and an error is logged. Update any MCP client to send the key
+- **Breaking: MCP now needs `api_key`.** `/mcp` requires the same key as the REST API (`Authorization: Bearer <key>` or `X-API-Key`) and answers 401 without it. With `mcp_enabled: true` and no `api_key`, MCP is not started and an error is logged. **If you use MCP, add `api_key` to your config before upgrading**, then update any MCP client to send the key
 - **Breaking: template writes over MCP are off by default.** `create_template` and `update_template` are only available when you set `mcp_allow_template_writes: true`
 - Security: the `X-Ingress-Path` header is now only trusted from the Home Assistant ingress proxy (`ingress_trusted_proxies`, default `172.30.32.2`) on the ingress port. Before, any client could send it to skip the API key. Sidebar access through Ingress is unchanged; direct requests carrying the header now need the key
 - Security: when `api_key` is set, the web UI's print, preview and reload-templates actions need it too (the sidebar is unaffected)

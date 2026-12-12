@@ -368,6 +368,16 @@ Tool failures are returned as MCP errors (`isError: true`).
 
 Install the optional dependency with `uv sync --group mcp` (the add-on image includes it).
 
+To use it from Claude Code, register the server with the key read from an environment variable, so the key is never written into Claude Code's config (keep the single quotes; Claude Code expands `${LABELABLE_API_KEY}` when it loads the server):
+
+```bash
+export LABELABLE_API_KEY='your-secret-key-here'
+claude mcp add --transport http --scope user labelable https://<host>:7980/mcp \
+  --header 'Authorization: Bearer ${LABELABLE_API_KEY}'
+```
+
+The [`skill/`](skill/) folder is a Claude Code skill for printing labels over this server (templates, where the data comes from, and preview-then-confirm before printing). Symlink it to `~/.claude/skills/labelable`.
+
 ### Security
 
 How access control works (0.8.0 onwards):
@@ -384,6 +394,7 @@ Remaining limitations:
 | **With `api_key` unset, everything but MCP is open**, including REST template creation. | Set `api_key` if the port is reachable from anywhere you do not trust. |
 | **The UI cannot send a key.** With `api_key` set, using the web UI's print and reload buttons directly on port 7979/7980 (not through HA Ingress) fails with 401. | Use the sidebar. |
 | **`ingress_trusted_proxies` is matched against the TCP peer address.** Uvicorn is not told to trust `X-Forwarded-For` beyond localhost. | If you put another reverse proxy in front of Labelable, its address is the peer. Do not list it as an ingress proxy unless it is the HA ingress proxy. |
+| **A CIDR range can trust more than the ingress proxy.** Connections to the add-on's mapped ports can arrive from the Docker network's gateway, inside the add-on network's range. | Keep `ingress_trusted_proxies` to the proxy's single address (the default). Don't widen it to the add-on network (e.g. `172.30.32.0/23`). |
 
 What this means in practice:
 
