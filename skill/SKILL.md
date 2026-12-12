@@ -11,7 +11,8 @@ and the confirm-before-print rule.
 
 ## 1. When to use
 
-- "Print a label for PRJ0005", "label this bag of M3 bolts for the antenna project", "print a tray label for STT0012".
+- "Print a label for PRJ0005", "label this bag of M3 bolts for the antenna project", "print a tray label for STT000C",
+  "print labels for every tray in the garage".
 - "What label templates / printers do I have?", "Is the label printer online?", "Did that label print?"
 
 Do not use it to invent label designs unless asked. Templates live in the labelable repo's `templates/` and the
@@ -47,10 +48,14 @@ the template. Omit `printer` to let the server pick the first compatible one. Al
 
 | Template | Label | Required fields | Optional |
 |---|---|---|---|
-| `project-label` | Project or crate label, 73x20 mm, QR + barcode | `name`, `project_id` (`PRJ0005`), `uuid` | `description` (wraps) |
+| `project-label` | Project label, 73x20 mm, QR + barcode | `name`, `project_id` (`PRJ0005`), `uuid` | `description` (wraps) |
 | `project-component` | Small part label for bags/containers, 40x15 mm | `name`, `project_id`, `uuid` | `description` (accepted but **not printed** on this label) |
-| `storage-tray` | Storage tray label, 73x20 mm, QR + barcode | `name`, `storage_id` (`STT0001`), `uuid` | `description` |
-| `storage-crate` | Storage crate label, 73x20 mm, QR + barcode | `name`, `storage_id` (`STC0001`), `uuid` | `description` |
+| `storage-tray` | Storage tray label, 73x20 mm, QR + barcode | `name`, `storage_id` (`STT000A`), `uuid` | `description` |
+| `storage-crate` | Storage crate label, 73x20 mm, QR + barcode | `name`, `storage_id` (`STC000B`), `uuid` | `description` |
+
+Crates are storage, not projects: a crate always gets `storage-crate`, never `project-label`, even if it holds one
+project's parts. Storage IDs are `ST` + `T` (tray) or `C` (crate) + 4 uppercase **hex** digits, in one sequence shared
+by trays and crates (`STT0009`, `STC000A`, `STT000B`); the letter only says which template.
 
 - `uuid` is what the QR code encodes (it links back to the note in Obsidian). It must be the real uuid from the
   register, never made up and never reformatted. A wrong value gives a label that scans to nothing.
@@ -78,9 +83,25 @@ It prints JSON with the project's `id`, `name`, `description`, `uuid` and more. 
 - Components: use the parent project's `id` and `uuid`; `name` is the part ("M3x10 bolts"), and put the quantity or
   spec in the name if it matters, because `project-component` does not print `description`.
 
-**Storage labels** need a `storage_id` (`STT...` tray, `STC...` crate) and the `uuid` of the storage note. Those are
-not allocated by the project register. Ask the user for them, or read them from the storage note's frontmatter if
-the user points you at it. Never invent an ID.
+**Storage labels** come from the same helper, which also knows trays and crates:
+
+```bash
+python3 ~/.claude/skills/project-register/scripts/pm.py find STT000C          # by ID
+python3 ~/.claude/skills/project-register/scripts/pm.py find "modules"        # by name, location or contents
+python3 ~/.claude/skills/project-register/scripts/pm.py scan --storage --json # everything, e.g. for a location
+```
+
+A storage result has `"kind": "tray"` or `"crate"`. Map `name` -> `name`, `id` -> `storage_id`, `description` ->
+`description`, `uuid` -> `uuid`, and pick `storage-tray` or `storage-crate` from the kind (the ID's third letter).
+
+- Same rules as projects: several matches, ask; no match, say so; no `uuid`, don't print; `no-ai`, carry on without it.
+- `status: retired`: ask before printing (a retired tray usually shouldn't get a new label).
+- `description` is the label's second line (a short summary like "M3 SHCS 6-20 mm"). If it is empty, print without it;
+  don't fill it from the contents list unless the user asks.
+- Never invent or reformat a storage ID (no decimal, no lowercase). If the user wants a new tray or crate, create it
+  with the project-register skill first (it allocates the ID), then print.
+- **By location** ("all the trays on garage shelf 2"): take the active items whose `location` matches from
+  `scan --storage --json`, list them, preview each, and confirm the set once (rule 3).
 
 ## 5. Rules
 
