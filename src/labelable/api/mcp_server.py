@@ -8,6 +8,7 @@ from typing import Any
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from labelable import __version__
 from labelable.api.template_crud import TemplateCRUDError, create_template_on_disk, update_template_on_disk
 from labelable.models.template import TemplateConfig
 from labelable.printing import PrintError, render_preview, select_printer, submit_print
@@ -70,7 +71,7 @@ def create_mcp_server(allow_template_writes: bool = False) -> MCPServer:
     result (``isError: true``). ``create_template`` and ``update_template`` are
     only registered when ``allow_template_writes`` is true.
     """
-    mcp = MCPServer("Labelable")
+    mcp = MCPServer("Labelable", version=__version__)
 
     @mcp.tool()
     async def list_printers() -> str:

@@ -3,6 +3,7 @@
 ## 0.8.1
 
 - Fix: a field sent as `null` (such as an empty description from an Obsidian property) printed the text "None". It now counts as not provided: optional fields use their default or stay blank, and a required field reports that it is missing
+- MCP: the server now reports its version to clients (it was blank)
 
 ## 0.8.0
 

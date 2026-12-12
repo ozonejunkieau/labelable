@@ -186,6 +186,9 @@ class TestMcpProtocol:
         response, message = _rpc(client, "initialize", INIT_PARAMS, headers=AUTH)
         assert response.status_code == 200
         assert message["result"]["serverInfo"]["name"] == "Labelable"
+        from labelable import __version__
+
+        assert message["result"]["serverInfo"]["version"] == __version__
 
         response, message = _rpc(client, "tools/list", headers=AUTH, id=2)
         assert response.status_code == 200
