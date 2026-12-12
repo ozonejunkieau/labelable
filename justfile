@@ -59,3 +59,11 @@ docker-run:
 clean:
     rm -rf .pytest_cache .ruff_cache __pycache__ .coverage
     find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+
+# Release from main once labelable/CHANGELOG.md has "## VERSION" (see CLAUDE.md "Release Process")
+release version *flags:
+    python3 scripts/release.py release {{version}} {{flags}}
+
+# Check the version files and CHANGELOG agree with a version
+release-check version:
+    python3 scripts/release.py check {{version}}

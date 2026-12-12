@@ -1004,60 +1004,31 @@ tool list and the templates in `templates/`.
 
 ## Release Process
 
-Before creating a tagged release, complete these steps:
+Releases are cut by `scripts/release.py` (`just release X.Y.Z`). Do not tag or bump by hand.
 
-### 0. Verify Lint and Tests Pass
-**CRITICAL**: Always run lint and tests before committing:
-```bash
-just lint        # or: uv run ruff check src tests
-just test        # or: uv run pytest
-```
-Do NOT commit if either fails. Fix issues first.
+1. **Merge the work into `main`** (fast-forward) and make sure `main` is up to date with `origin/main`.
+2. **Add the changelog section.** Edit `labelable/CHANGELOG.md` (the add-on changelog, shown in HA):
+   a `## X.Y.Z` heading at the top with `- ` bullets, concise and user-focused. Mark breaking changes
+   `**Breaking: ...**` and say what the user must do before upgrading. Commit it.
+3. **Run `just release X.Y.Z`.** The script:
+   - refuses unless on a clean, up-to-date `main` with no existing `vX.Y.Z` tag and a CHANGELOG section;
+   - bumps the four version files if needed (`pyproject.toml`, `src/labelable/__init__.py`,
+     `labelable/config.yaml`, `custom_components/zebra_printer/manifest.json`; Python files get the PEP 440
+     spelling, e.g. `0.9.0rc1`) and runs `uv lock`;
+   - runs ruff check, ruff format --check, basedpyright and pytest;
+   - commits `chore(release): bump version to X.Y.Z`, creates an annotated tag `vX.Y.Z`, and asks you to
+     type the version to confirm (`--yes` skips this; `--no-push` stops after tagging);
+   - pushes **the tag first**, waits for the Release workflow to pass, and **only then pushes `main`**.
+     The HA add-on store reads the version from `labelable/config.yaml` on `main`, so `main` must not
+     offer a version whose images are not built yet.
+4. **The Release workflow** (`.github/workflows/release.yaml`, on `v*` tags) runs `scripts/release.py check`
+   against the tag, builds the Docker image and the amd64/aarch64 add-on images to GHCR, then publishes the
+   GitHub release with the CHANGELOG section as its notes (a `-suffix` version is marked pre-release).
 
-### 1. Update Version Numbers
-Update the version in **all four** files - `scripts/pre-commit` refuses the
-commit unless they agree:
-- `pyproject.toml` - `version = "X.Y.Z"`
-- `src/labelable/__init__.py` - `__version__ = "X.Y.Z"`
-- `labelable/config.yaml` - `version: "X.Y.Z"`
-- `custom_components/zebra_printer/manifest.json` - `"version": "X.Y.Z"`
+If the workflow fails, `main` has not been pushed and no HA user is offered the release. Fix on `main`,
+delete the tag (`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`) and release again.
 
-Then re-run `uv lock` so the project version in `uv.lock` follows.
-
-### 2. Update Changelog
-Edit `labelable/CHANGELOG.md` (Home Assistant add-on changelog):
-- Add new version heading: `## X.Y.Z`
-- List changes as bullet points with `-` prefix
-- Place new version at the top (reverse chronological order)
-- Keep entries concise and user-focused
-
-Example:
-```markdown
-## 0.2.0
-
-- Add support for Brother P-Touch printers
-- Fix template validation error messages
-- Improve printer status caching
-
-## 0.1.0
-
-- Initial release
-...
-```
-
-### 3. Commit and Tag
-```bash
-git add -A
-git commit -m "Release vX.Y.Z"
-git tag vX.Y.Z
-git push && git push --tags
-```
-
-### 4. Verify Build
-GitHub Actions will automatically build container images. Verify the build succeeds:
-```bash
-gh run list --limit 1
-```
+`scripts/pre-commit` (symlink it into `.git/hooks/`) also refuses commits whose four versions disagree.
 
 ## Home Assistant Ingress
 

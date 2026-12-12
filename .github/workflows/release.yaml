@@ -1,8 +1,9 @@
 name: Release
 
+# Started by pushing a vX.Y.Z tag (scripts/release.py does this; see CLAUDE.md "Release Process").
+# Order: check the tag against the version files, build the images, then publish
+# the GitHub release with the CHANGELOG section as its notes.
 on:
-  release:
-    types: [published]
   push:
     tags:
       - 'v*'
@@ -12,8 +13,16 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the version files and has a CHANGELOG section
+        run: python3 scripts/release.py check "${GITHUB_REF_NAME}"
+
   build-and-push:
     runs-on: ubuntu-latest
+    needs: check
     permissions:
       contents: read
       packages: write
@@ -101,3 +110,19 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/ha-addon-${{ matrix.arch }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  github-release:
+    runs-on: ubuntu-latest
+    needs: build-ha-addon
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/release.py notes "${GITHUB_REF_NAME}" > notes.md
+          prerelease=""
+          case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag $prerelease

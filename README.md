@@ -434,16 +434,15 @@ just lint       # Lint code
 
 ### Creating a Release
 
-1. Go to **Actions** → **Create Release**
-2. Click **Run workflow**
-3. Enter the version (e.g., `0.2.0`)
-4. Click **Run workflow**
+On an up-to-date `main`, add a `## X.Y.Z` section to `labelable/CHANGELOG.md`, commit it, then:
 
-This automatically:
-- Updates version in `pyproject.toml` and `ha-addon/config.yaml`
-- Creates a git tag
-- Creates a GitHub release
-- Triggers the build workflow to push Docker images to GHCR
+```bash
+just release X.Y.Z
+```
+
+This bumps the version files, runs the checks and tests, tags `vX.Y.Z`, pushes the tag, waits for the
+Release workflow to build the images and publish the GitHub release, then pushes `main` (which is when
+Home Assistant offers the update). Details are in [CLAUDE.md](CLAUDE.md#release-process).
 
 ## Tested Hardware
 
