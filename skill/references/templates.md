@@ -38,7 +38,10 @@ Fields: `name`, `storage_id` (`STC...`), `uuid` (all required), `description` (o
 ## Notes
 
 - Every QR code encodes `https://mapper.somecloudthing.com/u/<uuid>`, the redirect-sync address that opens the
-  note in Obsidian. Labels printed before 2026-12-13 encode `somecloudthing.com/qr/<uuid>`, which does not resolve.
+  note in Obsidian. Some older labels encode `mapper.somecloudthing.com/u/<uuid>` without `https://` (works where
+  the scanner recognises it as a link), and the oldest `somecloudthing.com/qr/<uuid>`, which does not resolve.
+- The ZPL templates print on `gx420t` with `print_width_mm`/`label_offset_*_mm` tuned to that printer; the server's
+  copy of a template (`get_template`) is the source of truth, not the repo's `templates/` folder.
 
 - Printer names come from the server's config; `supported_printers` in each template lists the ones that work.
   An unsupported printer is rejected with an error.
