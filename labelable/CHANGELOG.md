@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2
+
+- The Labelable sidebar panel is now shown to all Home Assistant users, not only administrators, so anyone in the household can print labels
+- Updated dependencies to their latest versions, including FastAPI, Starlette, Uvicorn, mcp 2.4 and qrcode 8.3
+
 ## 0.8.1
 
 - Fix: a field sent as `null` (such as an empty description from an Obsidian property) printed the text "None". It now counts as not provided: optional fields use their default or stay blank, and a required field reports that it is missing

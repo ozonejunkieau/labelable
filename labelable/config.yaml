@@ -16,6 +16,7 @@ ingress: true
 ingress_port: 7979
 panel_icon: mdi:printer
 panel_title: Labelable
+panel_admin: false
 
 # Optional: Direct port access for external API clients
 # Users must enable this in add-on configuration

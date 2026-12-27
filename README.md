@@ -384,6 +384,7 @@ How access control works (0.8.0 onwards):
 
 - **API key (`api_key`).** When set, it is required on the REST API (`/api/v1/...`), on `/mcp`, and on the web UI's action routes (`POST /api/print/{template}/submit`, `POST /api/print/{template}/preview` and `/api/reload-templates`). With no key configured, the REST API and UI are open (as before) and MCP is disabled.
 - **HA Ingress is trusted only from the ingress proxy.** `X-Ingress-Path` skips the key and sets the URL prefix for the UI, but only when the connection comes from a trusted proxy address (`ingress_trusted_proxies`, default `["172.30.32.2"]`, the HA supervisor's ingress proxy; IPs or CIDR ranges) **and** arrives on the ingress HTTP port (7979). From any other peer, or on the HTTPS port, the header is ignored and the key is required. In dual HTTP+HTTPS mode, HTTP requests that did not come through the ingress proxy get `403`.
+- **The sidebar panel is shown to all Home Assistant users**, not only administrators (`panel_admin: false`, 0.8.2 onwards), so any HA user can print labels from it.
 - **MCP prints physical labels**, so it needs the key, and the tools that write templates are off unless you set `mcp_allow_template_writes: true`.
 
 Remaining limitations:
